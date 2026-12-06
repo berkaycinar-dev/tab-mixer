@@ -1,4 +1,8 @@
 import { browser } from 'wxt/browser';
+import type { FrameMedia, MediaCommand } from './engine';
+
+/** Sekmedeki medyanın durumu (null: medya yok ya da sayfaya erişilemiyor). */
+export type MediaState = 'playing' | 'paused' | null;
 
 export interface TabInfo {
   id: number;
@@ -13,6 +17,7 @@ export interface TabInfo {
   gain: number;
   /** Bu sitenin ses seviyesi kalıcı olarak hatırlanıyor mu (null: hatırlanamaz sayfa) */
   remembered: boolean | null;
+  media: MediaState;
 }
 
 /** Popup / content → background */
@@ -23,10 +28,13 @@ export type Message =
   | { type: 'tm:get-gain' }
   | { type: 'tm:remember'; tabId: number; on: boolean }
   | { type: 'tm:focus'; tabId: number }
-  | { type: 'tm:close'; tabId: number };
+  | { type: 'tm:close'; tabId: number }
+  | { type: 'tm:set-playing'; tabId: number; playing: boolean }
+  /** Köprü → background: gönderen frame'in medya durumu (null: medya yok / sayfa kapanıyor; reset: üst frame yeni belge açtı) */
+  | { type: 'tm:media-state'; state: FrameMedia | null; reset?: boolean };
 
 /** Background → content */
-export type ContentMessage = { type: 'tm:apply-gain'; gain: number };
+export type ContentMessage = { type: 'tm:apply-gain'; gain: number } | { type: 'tm:media'; cmd: MediaCommand };
 
 export type Response<T> = { ok: true; data: T } | { ok: false; error: string };
 

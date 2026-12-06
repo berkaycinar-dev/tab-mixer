@@ -39,6 +39,10 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+0' },
         description: 'Etkin sekmenin sesini %100\'e sıfırla',
       },
+      // Chrome en fazla 4 önerilen kısayola izin verir; bu kısayolu kullanıcı atar.
+      'toggle-play': {
+        description: 'Etkin sekmedeki medyayı duraklat / devam ettir',
+      },
     },
     ...(browser === 'firefox' && {
       browser_specific_settings: {

@@ -5,10 +5,49 @@
  * - Web Audio: destination'a giden her bağlantı, bağlam başına bir master GainNode'dan geçer.
  * - <audio>/<video>: `volume` sarmalanır; site kendi değerini görür, gerçek ses = site × min(kazanç, 1).
  * - Kazanç > 1: CORS/DRM açısından güvenli elementler Web Audio üzerinden güçlendirilir.
+ * - Oynat/duraklat: sessize alınmamış medya elementlerinin durumu köprüye bildirilir; komutla duraklatılır/devam ettirilir.
  */
 export const GAIN_EVENT = 'tab-mixer:gain';
 export const READY_EVENT = 'tab-mixer:ready';
+/** Motor → köprü: frame'in medya durumu (JSON metni; dünyalar arası nesne aktarımına güvenme). */
+export const MEDIA_STATE_EVENT = 'tab-mixer:media-state';
+/** Köprü → motor: medya komutu. */
+export const MEDIA_CMD_EVENT = 'tab-mixer:media-cmd';
 export const MAX_GAIN = 6;
+
+/** Bir frame'in medya durumu. */
+export interface FrameMedia {
+  /** Kaynağı olan (sessize alınmamış) medya elementi var mı */
+  has: boolean;
+  /** En az biri çalıyor mu */
+  playing: boolean;
+  /** Bu eklentinin duraklattığı, devam ettirilebilecek element var mı */
+  ours: boolean;
+  /** Bu frame'de son oynatma zamanı (ms) */
+  at: number;
+}
+
+/**
+ * pause: çalanların hepsini duraklat.
+ * resume: yalnızca bizim duraklattıklarımızı devam ettir.
+ * resume-last: bizim duraklattığımız yoksa en son çalanı devam ettir.
+ * report: durumu yeniden bildir.
+ */
+export type MediaCommand = 'pause' | 'resume' | 'resume-last' | 'report';
+export const MEDIA_COMMANDS: readonly string[] = ['pause', 'resume', 'resume-last', 'report'] satisfies MediaCommand[];
+
+export function isFrameMedia(v: unknown): v is FrameMedia {
+  const m = v as FrameMedia;
+  return (
+    !!m &&
+    typeof m === 'object' &&
+    typeof m.has === 'boolean' &&
+    typeof m.playing === 'boolean' &&
+    typeof m.ours === 'boolean' &&
+    typeof m.at === 'number' &&
+    Number.isFinite(m.at)
+  );
+}
 
 const INSTALLED = Symbol.for('tab-mixer.engine');
 
@@ -96,6 +135,7 @@ export function installEngine() {
     trackedSet.add(el);
     tracked.add(new WeakRef(el));
     if (!siteVol.has(el)) siteVol.set(el, origGetVol.call(el));
+    watchMedia(el);
   }
 
   function setReal(el: HTMLMediaElement, v: number) {
@@ -200,7 +240,138 @@ export function installEngine() {
     );
   }
 
+  // ------------------------------------------------------------- Oynat / duraklat
+  /** Bizim duraklattıklarımız: "devam" yalnızca bunları oynatır. */
+  const pausedByUs = new Set<HTMLMediaElement>();
+  /** Bizim play() çağrımızdan gelen 'play' olayını kullanıcınınkinden ayırmak için. */
+  const resumingByUs = new WeakSet<HTMLMediaElement>();
+  let lastPlayed: WeakRef<HTMLMediaElement> | null = null;
+  let lastPlayAt = 0;
+  const EMPTY: FrameMedia = { has: false, playing: false, ours: false, at: 0 };
+  const EMPTY_JSON = JSON.stringify(EMPTY);
+  let lastReport = EMPTY_JSON;
+  let reportTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const hasSource = (el: HTMLMediaElement) => !!(el.currentSrc || el.src || el.srcObject);
+  const isPlaying = (el: HTMLMediaElement) => !el.paused && !el.ended;
+  /** Sessize alınmış (ör. arka plan videosu) elementler sayılmaz; bizim duraklattıklarımız hariç. */
+  const isCandidate = (el: HTMLMediaElement) => hasSource(el) && (!el.muted || pausedByUs.has(el));
+
+  function allMedia(): Set<HTMLMediaElement> {
+    const out = new Set<HTMLMediaElement>();
+    for (const r of tracked) {
+      const el = r.deref();
+      if (el) out.add(el);
+      else tracked.delete(r);
+    }
+    document.querySelectorAll('audio, video').forEach((el) => out.add(el as HTMLMediaElement));
+    return out;
+  }
+
+  function report() {
+    reportTimer = undefined;
+    for (const el of pausedByUs) if (!hasSource(el)) pausedByUs.delete(el);
+    let has = false;
+    let playing = false;
+    for (const el of allMedia()) {
+      if (!isCandidate(el)) continue;
+      has = true;
+      if (isPlaying(el)) playing = true;
+    }
+    const json = has ? JSON.stringify({ has, playing, ours: pausedByUs.size > 0, at: lastPlayAt } satisfies FrameMedia) : EMPTY_JSON;
+    if (json === lastReport) return;
+    lastReport = json;
+    window.dispatchEvent(new CustomEvent(MEDIA_STATE_EVENT, { detail: json }));
+  }
+
+  /** Olay patlamalarını tek bildirimde topla. */
+  function scheduleReport() {
+    reportTimer ??= setTimeout(report, 50);
+  }
+
+  function onMediaEvent(e: Event) {
+    const el = e.currentTarget as HTMLMediaElement;
+    if (e.type === 'play') {
+      if (resumingByUs.has(el)) resumingByUs.delete(el);
+      else pausedByUs.clear(); // kullanıcı/sayfa kendisi oynattı: kontrolü ona bırak
+      if (!el.muted) {
+        lastPlayed = new WeakRef(el);
+        lastPlayAt = Date.now();
+      }
+    } else if (e.type === 'emptied') {
+      pausedByUs.delete(el);
+    }
+    scheduleReport();
+  }
+
+  const WATCHED = ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange'];
+  /** Elementin kendisini dinle: DOM dışındaki (new Audio()) elementler de kapsansın. */
+  function watchMedia(el: HTMLMediaElement) {
+    for (const type of WATCHED) el.addEventListener(type, onMediaEvent);
+    scheduleReport();
+  }
+
+  function playSafe(el: HTMLMediaElement) {
+    resumingByUs.add(el);
+    const fail = () => {
+      resumingByUs.delete(el);
+      scheduleReport();
+    };
+    try {
+      el.play()?.catch?.(fail); // otomatik oynatma politikası reddedebilir
+    } catch {
+      fail();
+    }
+  }
+
+  function runMediaCommand(cmd: MediaCommand) {
+    switch (cmd) {
+      case 'pause':
+        for (const el of allMedia()) {
+          track(el);
+          if (isCandidate(el) && isPlaying(el)) {
+            pausedByUs.add(el);
+            el.pause();
+          }
+        }
+        break;
+      case 'resume':
+      case 'resume-last': {
+        const targets = [...pausedByUs].filter((el) => el.paused && hasSource(el));
+        if (targets.length === 0 && cmd === 'resume-last') {
+          const el = lastPlayed?.deref();
+          if (el && el.paused && hasSource(el)) targets.push(el);
+        }
+        pausedByUs.clear();
+        targets.forEach(playSafe);
+        break;
+      }
+      case 'report':
+        // Motor sonradan yüklendiyse (kurulumda açık sekmeler) mevcut elementleri yakala.
+        document.querySelectorAll('audio, video').forEach((el) => track(el as HTMLMediaElement));
+        lastReport = EMPTY_JSON; // medya varsa yeniden gönder
+        break;
+    }
+    scheduleReport();
+  }
+
+  // Medya olayları kabarcıklanmaz; yakalama aşamasında takibe al.
+  // (Hedefe ulaşmadan elemente eklenen dinleyici aynı olayda da çalışır.)
+  for (const type of WATCHED) {
+    document.addEventListener(
+      type,
+      (e) => {
+        if (e.target instanceof HTMLMediaElement) track(e.target);
+      },
+      true,
+    );
+  }
+
   // ------------------------------------------------------------- Köprü bağlantısı
+  window.addEventListener(MEDIA_CMD_EVENT, (e) => {
+    const cmd = (e as CustomEvent).detail;
+    if (typeof cmd === 'string' && MEDIA_COMMANDS.includes(cmd)) runMediaCommand(cmd as MediaCommand);
+  });
   window.addEventListener(GAIN_EVENT, (e) => {
     const v = (e as CustomEvent).detail;
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_GAIN || v === gain) return;

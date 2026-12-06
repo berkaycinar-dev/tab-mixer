@@ -38,10 +38,19 @@ export function App() {
     const onChange = () => refresh();
     browser.tabs.onUpdated.addListener(onChange);
     browser.tabs.onRemoved.addListener(onChange);
+    // Sayfada oynat/duraklat yapılınca düğme hemen güncellensin (yalnızca medya durumu değişince).
+    const mediaKey = (v: unknown) =>
+      JSON.stringify(Object.values((v as Record<string, { media?: unknown }> | undefined) ?? {}).map((s) => s.media));
+    const onStorage = (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, area: string) => {
+      const c = changes.tabStates;
+      if (area === 'session' && c && mediaKey(c.oldValue) !== mediaKey(c.newValue)) refresh();
+    };
+    browser.storage.onChanged.addListener(onStorage);
     const timer = setInterval(refresh, 1500);
     return () => {
       browser.tabs.onUpdated.removeListener(onChange);
       browser.tabs.onRemoved.removeListener(onChange);
+      browser.storage.onChanged.removeListener(onStorage);
       clearInterval(timer);
     };
   }, [refresh]);
@@ -52,6 +61,15 @@ export function App() {
   const toggleMute = (tab: TabInfo) => {
     patchLocal(tab.id, { muted: !tab.muted });
     void send({ type: 'tm:set-muted', tabId: tab.id, muted: !tab.muted });
+  };
+
+  const togglePlay = (tab: TabInfo) => {
+    const playing = tab.media !== 'playing';
+    patchLocal(tab.id, { media: playing ? 'playing' : 'paused' });
+    send({ type: 'tm:set-playing', tabId: tab.id, playing }).catch((e) => {
+      setError(String(e.message ?? e));
+      refresh();
+    });
   };
 
   const toggleRemember = (tab: TabInfo) => {
@@ -138,6 +156,18 @@ export function App() {
                   onClick={() => toggleRemember(tab)}
                 >
                   📌
+                </button>
+              )}
+              {tab.media && (
+                <button
+                  class={tab.media === 'paused' ? 'icon play on' : 'icon play'}
+                  title={tab.media === 'playing' ? 'Duraklat' : 'Devam ettir'}
+                  aria-label={`${tab.title} medyasını duraklat`}
+                  aria-pressed={tab.media === 'paused'}
+                  onClick={() => togglePlay(tab)}
+                >
+                  {/* Metin biçimi (U+FE0E): renkli emoji kutusu yerine temaya uyan glif */}
+                  {tab.media === 'playing' ? '⏸︎' : '▶︎'}
                 </button>
               )}
               <button
