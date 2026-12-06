@@ -24,6 +24,7 @@
 - **Ses çalan sekmelerin listesi:** Ses çalan ya da bu oturumda çalmış sekmeler, ses çalanlar en üstte. Satıra tıklayınca o sekmeye geçilir.
 - **Sekme başına ses seviyesi (%0–%600):** Sürgüyle veya fare tekerleğiyle (±%5). Yüzdeye tıklayınca %100'e döner. %100 üzeri turuncu görünür.
 - **🔇 Sessize alma** ve **✕ sekme kapatma** doğrudan popup'tan.
+- **⏸ Oynat / duraklat:** Video veya ses öğesi olan sekmelerde görünür. Sekmedeki (iframe'ler dahil) çalan tüm medyayı duraklatır; tekrar basınca yalnızca Tab Mixer'ın duraklattıklarını devam ettirir. Sayfadan duraklatma/oynatma da düğmeye yansır.
 - **📌 Siteyi hatırla:** İşaretlenen sitenin ses seviyesi kalıcı olarak saklanır. O siteye açılan yeni sekmeler ve yenilemeler aynı seviyeyle başlar.
 - **Araç çubuğu rozeti:** Seviye %100 değilse ikonda yüzde görünür (turuncu: güçlendirilmiş, mor: kısılmış).
 - **Klavye kısayolları:** Etkin sekmenin sesi popup açılmadan değiştirilebilir.
@@ -45,8 +46,9 @@ Etkin sekmeye uygulanır.
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Sesi %10 artır / azalt |
 | `Alt+Shift+0` | %100'e sıfırla |
 | `Alt+Shift+M` | Sessize al / sesi aç |
+| *(atanmamış)* | Medyayı duraklat / devam ettir |
 
-Değiştirmek için: Chrome `chrome://extensions/shortcuts`, Brave `brave://extensions/shortcuts`, Firefox `about:addons` → ⚙ → *Eklenti kısayollarını yönet*. Başka bir eklenti aynı kısayolu kullanıyorsa tarayıcı atamayabilir; o sayfadan elle atanabilir.
+Değiştirmek için: Chrome `chrome://extensions/shortcuts`, Brave `brave://extensions/shortcuts`, Firefox `about:addons` → ⚙ → *Eklenti kısayollarını yönet*. Başka bir eklenti aynı kısayolu kullanıyorsa tarayıcı atamayabilir; o sayfadan elle atanabilir. Chrome bir eklentiye en fazla 4 önerilen kısayol tanıdığı için duraklat / devam ettir kısayolu boş gelir; aynı sayfadan atanabilir.
 
 ## Kurulum
 
@@ -72,6 +74,7 @@ Tarayıcılar sekme başına ses seviyesi API'si sunmuyor. Bu yüzden Tab Mixer 
 - **Web Audio:** Sayfanın `AudioContext` çıkışları, bağlam başına tek bir ana `GainNode`'dan geçirilir.
 - **`<audio>` / `<video>`:** `volume` özelliği sarmalanır. Site kendi değerini görmeye devam eder; gerçek ses `site seviyesi × sekme seviyesi` olur.
 - **%100 üzeri:** Uygun medya öğeleri Web Audio'ya alınıp güçlendirilir.
+- **Oynat / duraklat:** Motor her frame'deki medya öğelerinin çalma durumunu arka plana bildirir; komut gelince öğeleri `pause()` / `play()` ile yönetir.
 
 Motor sayfa bağlamında (`MAIN` world) çalışır. Arka planla iletişimi izole bir köprü content script'i üzerinden yapar ve iframe'leri de kapsar.
 
@@ -89,6 +92,7 @@ Tab Mixer hiçbir veri toplamaz ve dışarıya istek göndermez. Kayıtlar yaln�
 
 - %100 üzeri güçlendirme yalnızca Web Audio'ya alınabilen medyada çalışır: aynı kökenli kaynaklar, `blob:`/MSE (ör. YouTube) veya CORS izinli kaynaklar. DRM'li ve CORS'suz çapraz kökenli medya %100'de sınırlanır.
 - Eklenti mağazası, `chrome://` ve `about:` gibi kısıtlı sayfalarda ses seviyesi ayarlanamaz; sessize alma çalışır.
+- Oynat / duraklat yalnızca `<audio>` / `<video>` öğelerinde çalışır. Yalnızca Web Audio kullanan sayfalarda (ör. bazı oyunlar), kısıtlı sayfalarda ve sessize alınmış öğelerde (ör. arka plan videoları) düğme görünmez. Shadow DOM içinde kendiliğinden başlayan öğeler yakalanamayabilir.
 - 📌 ile kaydedilen seviye, aynı sitenin zaten açık olan diğer sekmelerine ancak yenilenince uygulanır.
 
 ## Geliştirme

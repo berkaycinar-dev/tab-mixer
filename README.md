@@ -26,6 +26,7 @@
 - **List of audible tabs:** tabs that are playing sound or have played sound in this session, with the ones currently playing at the top. Clicking a row switches to that tab.
 - **Per-tab volume (0% to 600%):** with the slider or the mouse wheel (±5%). Clicking the percentage resets it to 100%. Values above 100% are shown in orange.
 - **🔇 Mute** and **✕ close tab** directly from the popup.
+- **⏸ Play / pause:** Shown on tabs with a video or audio element. Pauses all playing media in the tab (iframes included); pressing again resumes only the media Tab Mixer paused. Pausing or playing on the page itself is reflected on the button.
 - **📌 Remember site:** the volume of a pinned site is stored permanently. New tabs and reloads on that site start at the same level.
 - **Toolbar badge:** when the level is not 100%, the percentage appears on the icon (orange: boosted, purple: lowered).
 - **Keyboard shortcuts:** the active tab's volume can be changed without opening the popup.
@@ -47,8 +48,9 @@ Applied to the active tab.
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Volume up / down by 10% |
 | `Alt+Shift+0` | Reset to 100% |
 | `Alt+Shift+M` | Mute / unmute |
+| *(unassigned)* | Pause / resume media |
 
-To change them: Chrome `chrome://extensions/shortcuts`, Brave `brave://extensions/shortcuts`, Firefox `about:addons` → ⚙ → *Manage Extension Shortcuts*. If another extension already uses the same shortcut, the browser may not assign it; it can then be assigned by hand on that page.
+To change them: Chrome `chrome://extensions/shortcuts`, Brave `brave://extensions/shortcuts`, Firefox `about:addons` → ⚙ → *Manage Extension Shortcuts*. If another extension already uses the same shortcut, the browser may not assign it; it can then be assigned by hand on that page. Chrome allows at most 4 suggested shortcuts per extension, so the pause / resume shortcut comes unassigned; assign it on the same page.
 
 ## Installation
 
@@ -74,6 +76,7 @@ Browsers do not offer a per-tab volume API, so Tab Mixer adjusts the sound from 
 - **Web Audio:** the page's `AudioContext` outputs are routed through a single master `GainNode` per context.
 - **`<audio>` / `<video>`:** the `volume` property is wrapped. The site keeps seeing its own value; the actual volume is `site level × tab level`.
 - **Above 100%:** eligible media elements are routed into Web Audio and boosted.
+- **Play / pause:** the engine reports the playback state of media elements in each frame to the background and controls them with `pause()` / `play()` on command.
 
 The engine runs in the page context (`MAIN` world). It talks to the background through an isolated bridge content script and also covers iframes.
 
@@ -91,6 +94,7 @@ Tab Mixer collects no data and sends no requests to outside services. Entries ar
 
 - Boosting above 100% only works for media that can be routed into Web Audio: same-origin sources, `blob:`/MSE (e.g. YouTube) or CORS-enabled sources. DRM-protected and cross-origin media without CORS is capped at 100%.
 - On restricted pages such as the extension store, `chrome://` and `about:`, the volume cannot be changed; muting still works.
+- Play / pause only works on `<audio>` / `<video>` elements. The button is hidden on pages that only use Web Audio (e.g. some games), on restricted pages and for muted elements (e.g. background videos). Elements that start on their own inside Shadow DOM may not be caught.
 - A level saved with 📌 applies to other already open tabs of the same site only after they are reloaded.
 
 ## Development

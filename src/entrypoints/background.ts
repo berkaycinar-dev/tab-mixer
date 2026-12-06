@@ -1,7 +1,14 @@
 import { browser, type Browser } from 'wxt/browser';
-import { MAX_GAIN } from '@/lib/engine';
-import type { ContentMessage, Message, Response, TabInfo } from '@/lib/messages';
-import { siteOf, siteStore, tabStore } from '@/lib/state';
+import { MAX_GAIN, type FrameMedia } from '@/lib/engine';
+import type { ContentMessage, MediaState, Message, Response, TabInfo } from '@/lib/messages';
+import { siteOf, siteStore, tabStore, type TabState } from '@/lib/state';
+
+/** Frame durumlarından sekme durumu: biri çalıyorsa "playing", medya varsa "paused". */
+function mediaOf(tab: Browser.tabs.Tab, state?: TabState): MediaState {
+  const frames = Object.values(state?.media ?? {});
+  if (tab.discarded || frames.length === 0) return null;
+  return frames.some((f) => f.playing) ? 'playing' : 'paused';
+}
 
 async function listTabs(): Promise<TabInfo[]> {
   const [tabs, states, sites] = await Promise.all([browser.tabs.query({}), tabStore.all(), siteStore.all()]);
@@ -22,6 +29,7 @@ async function listTabs(): Promise<TabInfo[]> {
       active: t.active,
       gain: states[t.id!]?.gain ?? 1,
       remembered: ((site) => (site ? site in sites : null))(siteOf(t.url)),
+      media: mediaOf(t, states[t.id!]),
     }))
     .sort((a, b) => Number(b.audible) - Number(a.audible) || a.id - b.id);
 }
@@ -71,6 +79,32 @@ async function remember(tabId: number, on: boolean) {
   return null;
 }
 
+/**
+ * Sekmedeki medyayı duraklat / devam ettir (tüm frame'ler).
+ * Devam: bu eklentinin duraklattıkları varsa yalnızca onlar; yoksa en son çalan frame'deki son medya.
+ */
+async function setPlaying(tabId: number, playing: boolean) {
+  const frames = Object.entries((await tabStore.get(tabId)).media ?? {}) as [string, FrameMedia][];
+  if (frames.length === 0) throw new Error('Bu sekmede kontrol edilebilir medya yok');
+  const sendTo = (msg: ContentMessage, frameId?: number) =>
+    browser.tabs.sendMessage(tabId, msg, frameId == null ? undefined : { frameId }).catch(() => {});
+  if (!playing) {
+    await sendTo({ type: 'tm:media', cmd: 'pause' });
+  } else if (frames.some(([, f]) => f.ours)) {
+    await sendTo({ type: 'tm:media', cmd: 'resume' });
+  } else {
+    const [frameId] = frames.reduce((a, b) => (b[1].at > a[1].at ? b : a));
+    await sendTo({ type: 'tm:media', cmd: 'resume-last' }, Number(frameId));
+  }
+  return null;
+}
+
+async function togglePlaying(tabId: number) {
+  const tab = await browser.tabs.get(tabId);
+  const media = mediaOf(tab, await tabStore.get(tabId));
+  if (media) await setPlaying(tabId, media !== 'playing');
+}
+
 /** İçerik script'i yüklenirken sorduğunda: site kaydı varsa o, yoksa sekmenin mevcut kazancı. */
 async function gainForSender(sender: Browser.runtime.MessageSender) {
   const tabId = sender.tab?.id;
@@ -97,6 +131,14 @@ async function handle(msg: Message, sender: Browser.runtime.MessageSender): Prom
       return gainForSender(sender);
     case 'tm:remember':
       return remember(msg.tabId, msg.on);
+    case 'tm:set-playing':
+      return setPlaying(msg.tabId, msg.playing);
+    case 'tm:media-state': {
+      const tabId = sender.tab?.id;
+      if (tabId == null || sender.frameId == null) return null;
+      await tabStore.setFrameMedia(tabId, sender.frameId, msg.state, msg.reset);
+      return null;
+    }
     case 'tm:close':
       await browser.tabs.remove(msg.tabId); // durum onRemoved ile temizlenir
       return null;
@@ -129,6 +171,9 @@ async function runCommand(command: string, tab?: Browser.tabs.Tab) {
       break;
     case 'toggle-mute':
       await browser.tabs.update(tab.id, { muted: !tab.mutedInfo?.muted });
+      break;
+    case 'toggle-play':
+      await togglePlaying(tab.id);
       break;
   }
 }
